@@ -40,7 +40,6 @@ refactored. Known follow-ups, not done:
 - [ ] Move the screen / deaminase maps out of module-level dicts into the
       artifact so they cannot drift from the weights. Resolve `VX08 -> 4`
       (production) vs `VX08 -> 5` (paper / as-trained) before re-exporting.
-- [ ] Tests, incl. a golden-vector check.
 
 ### Before making this repo public
 
@@ -52,3 +51,17 @@ other 89 are published names. Those 4 need renaming before public release.
 ```bash
 poetry install
 ```
+
+## Tests
+
+```bash
+poetry run pytest
+```
+
+- `test_bundled_artifact_present` / `test_model_loads_with_expected_size` —
+  the release checkpoint is present and loads to the expected 98,097 params.
+- `test_config_vocab_consistent` — config vocabularies match their counts.
+- `test_golden_predictions` — the model reproduces frozen predictions on fixed
+  inputs (`tests/fixtures/`). This is the drift guard: any change that alters the
+  numbers fails here. Regenerate the fixtures with `tests/generate_fixtures.py`
+  only when the model intentionally changes.
