@@ -1,12 +1,9 @@
-"""Public API for the ProBE deploy package.
+"""Public API for ProBE.
 
     import probe
 
-    model = probe.load()              # the bundled release model
-    preds = model.predict(targets)    # DataFrame in, DataFrame out
-
-Consumers use this module; they never touch the underlying model classes,
-weight files, or config paths.
+    model = probe.load()
+    preds = model.predict(targets)
 """
 
 from __future__ import annotations
@@ -18,7 +15,6 @@ import pandas as pd
 
 from probe.models import BaseEditorModel
 
-# The bundled release checkpoint (config.json + model.safetensors + editors.csv).
 _BUNDLED_MODEL_DIR = Path(__file__).parent / "model"
 
 TARGET_COLUMNS = ["editor", "PAM", "spacer", "edit_position", "deaminase", "screen"]
@@ -34,12 +30,8 @@ class ProBE:
 
     @classmethod
     def load(cls, path: Union[str, Path, None] = None) -> "ProBE":
-        """Load a ProBE model.
-
-        With no argument, loads the release model bundled with the package. Pass
-        ``path`` to load a different artifact directory (containing
-        ``config.json`` + ``model.safetensors``, and optionally ``editors.csv``).
-        """
+        """Load a model. Defaults to the bundled release model; pass ``path`` for
+        another artifact directory (config.json + model.safetensors [+ editors.csv])."""
         model_dir = Path(path) if path is not None else _BUNDLED_MODEL_DIR
         model = BaseEditorModel.from_pretrained(model_dir)
         editors_csv = model_dir / "editors.csv"
