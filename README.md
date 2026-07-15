@@ -8,12 +8,32 @@ be imported by the serving backend (and other consumers) instead of each of them
 vendoring a copy of the model code and weights. It is **inference only** — no
 training code lives here. Training and paper reproduction live in separate repos.
 
+## Usage
+
+```python
+import probe
+
+model = probe.load()            # the bundled release model — no paths, no config
+
+# targets: DataFrame with columns
+#   [editor, PAM, spacer, edit_position, deaminase, screen]
+preds = model.predict(targets)  # returns targets + a `predicted_edit_rate` column
+
+model.editors                   # catalog of known editors (defaults for predict)
+```
+
+`predict` uses the bundled editor catalog by default; pass `editors=` to override.
+
 ## What's here
 
 ```
-src/probe/models.py           model architecture, dataset, predict_all
-src/probe/model/config.json   architecture + vocabularies for the release model
-src/probe/model/model.safetensors   release model weights
+src/probe/__init__.py         public API: `probe.load`, `probe.ProBE`
+src/probe/api.py              the ProBE wrapper (load / predict)
+src/probe/models.py           model architecture + inference internals
+src/probe/model/              bundled release artifact:
+    config.json                 architecture + vocabularies
+    model.safetensors           weights
+    editors.csv                 editor catalog (sanitized: no internal names)
 pyproject.toml                Poetry, installable as `probe`
 ```
 
@@ -29,17 +49,15 @@ serves.
 
 ## Status: skeleton
 
-The model code (`models.py`) is **copied as-is** from the paper repo and not yet
-refactored. Known follow-ups, not done:
+`models.py` (the architecture + inference internals) is **copied as-is** from the
+paper repo. The public API in `api.py` wraps it so consumers never import it
+directly. Known follow-ups, not done:
 
-- [ ] Fix packaging import paths in `models.py` for clean `import probe` usage.
-- [ ] Define the public interface consumers import (e.g. `from probe import load`).
-- [ ] Bundle the editor metadata table needed for end-to-end `predict_all`
-      (it currently carries internal `nb-c5-*` names — needs a sanitization pass
-      before this repo can be public).
-- [ ] Move the screen / deaminase maps out of module-level dicts into the
-      artifact so they cannot drift from the weights. Resolve `VX08 -> 4`
-      (production) vs `VX08 -> 5` (paper / as-trained) before re-exporting.
+- [ ] Move the screen / deaminase maps out of module-level dicts in `models.py`
+      into the artifact config so they cannot drift from the weights. Resolve
+      `VX08 -> 4` (production) vs `VX08 -> 5` (paper / as-trained) before
+      re-exporting.
+- [ ] Silence the debug `print` in `BaseEditorConfig.__init__` (fires on load).
 
 ### Before making this repo public
 
