@@ -1,6 +1,6 @@
 [project]
 name = "probe"
-version = "0.1.0"
+version = "1.0.0"
 description = "ProBE: base-editing efficiency prediction (deploy / inference package)"
 authors = [{ name = "Sasha Melkonyan", email = "sasha@nerai.bio" }]
 readme = "README.md"
