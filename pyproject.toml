@@ -1,6 +1,6 @@
 [project]
 name = "probe"
-version = "0.1.0"
+version = "1.0.0"
 description = "ProBE: base-editing efficiency prediction (deploy / inference package)"
 authors = [{ name = "Sasha Melkonyan", email = "sasha@nerai.bio" }]
 readme = "README.md"
@@ -15,7 +15,9 @@ include = [{ path = "src/probe/model/*", format = ["sdist", "wheel"] }]
 [tool.poetry.dependencies]
 python = ">=3.10,<4.0"
 torch = ">=2.2"
-transformers = ">=4.48"
+# Capped below 5: 5.x asks the model for `all_tied_weights_keys`, which this one does not
+# define, and `probe.load()` raises before returning. 4.57 is tested and works.
+transformers = ">=4.48,<5"
 numpy = ">=1.26"
 pandas = ">=2.0"
 joblib = ">=1.3"
