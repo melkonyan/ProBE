@@ -16,7 +16,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional, Sequence, Union
 
-import numpy as np
 import pandas as pd
 import torch
 
@@ -28,8 +27,8 @@ _BUNDLED_MODEL_DIR = Path(__file__).parent / "model"
 #: as the previous release required -- could build a combination that does not exist.
 TARGET_COLUMNS = ["PAM", "spacer", "edit_position"]
 
-#: The doses the model was fitted at, in pmol. Between them is interpolation along a fitted
-#: line; outside them the prediction is marked `extrapolated` and is not validated.
+#: The doses the model was fitted at, in pmol. Between them a prediction is interpolation
+#: along a fitted line; outside them it is extrapolation and is not validated.
 FITTED_DOSES_PMOL = (0.2, 1.0, 5.0)
 
 #: The default: the arm with the most signal and the ceiling nearest 1.
@@ -95,8 +94,8 @@ class ProBE:
             doses: mRNA doses in pmol. Defaults to 5 pmol.
 
         Returns:
-            One row per (target, editor, dose), with the editor's score, the predicted rate
-            and whether the dose is outside the fitted range.
+            One row per (target, editor, dose), with the editor's score and the predicted
+            rate. Doses outside `FITTED_DOSES_PMOL` are extrapolation and are not validated.
 
         The score depends on the target and the editor but not on the dose, so it is computed
         once per pair and the doses are crossed onto it. The cross product is the caller's to
@@ -109,9 +108,7 @@ class ProBE:
 
         scores = self.editor_score(targets, editors)
         rates = scores.merge(pd.DataFrame({"dose_pmol": doses}), how="cross")
-        rates["predicted_edit_rate"] = self._rate(rates)
-        lo, hi = min(FITTED_DOSES_PMOL), max(FITTED_DOSES_PMOL)
-        rates["extrapolated"] = (rates.dose_pmol < lo) | (rates.dose_pmol > hi)
+        rates["predicted_edit_rate"] = self._model.rate_all(rates).to_numpy()
         return rates
 
     # -- internals ----------------------------------------------------------------
@@ -143,15 +140,6 @@ class ProBE:
             f"{len(unknown)} editor(s) are not in this model's catalog: {unknown[:8]}. "
             f"`model.editors` lists the {len(catalog)} it can answer for.")
         return catalog[catalog.editor.isin(wanted)].copy()
-
-    def _rate(self, rates: pd.DataFrame) -> np.ndarray:
-        """`model.rate_at_dose` over a frame carrying `editor_score` and `dose_pmol`."""
-        score = torch.as_tensor(rates["editor_score"].to_numpy(),
-                                dtype=torch.float).unsqueeze(-1)
-        pmol = torch.as_tensor(rates["dose_pmol"].to_numpy(),
-                               dtype=torch.float).unsqueeze(-1)
-        with torch.no_grad():
-            return self._model.rate_at_dose(score, pmol).squeeze(-1).numpy()
 
 
 def load(path: Union[str, Path, None] = None) -> ProBE:

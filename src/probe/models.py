@@ -591,6 +591,33 @@ class BaseEditorModel(PreTrainedModel):
                 scores.append(self.editor_score(**batch).squeeze(-1).cpu().numpy())
         return pd.Series(np.concatenate(scores, axis=0), index=d.index)
 
+    def rate_all(self, d, batch_size=2 ** 16):
+        """Predicted editing rate for rows carrying an editor score and an mRNA dose.
+
+        The other half of `score_all`: that one turns editor-target pairs into scores, this
+        one turns a score and a dose into a rate. Split because the score does not depend on
+        the dose, so a caller sweeping doses scores once and rates many times.
+
+        Args:
+            d: pd.DataFrame with columns: editor_score, dose_pmol
+            batch_size: int
+
+        Returns:
+            pd.Series indexed like `d`.
+        """
+        missing = {'editor_score', 'dose_pmol'} - set(d.columns)
+        assert not missing, f'rate_all needs columns {sorted(missing)}'
+        rates = []
+        for start in range(0, len(d), batch_size):
+            chunk = d.iloc[start:start + batch_size]
+            score = torch.as_tensor(chunk['editor_score'].to_numpy(),
+                                    dtype=torch.float).unsqueeze(-1)
+            pmol = torch.as_tensor(chunk['dose_pmol'].to_numpy(),
+                                   dtype=torch.float).unsqueeze(-1)
+            with torch.no_grad():
+                rates.append(self.rate_at_dose(score, pmol).squeeze(-1).cpu().numpy())
+        return pd.Series(np.concatenate(rates, axis=0), index=d.index)
+
     def predict_all(self, d, editors, batch_size=2 ** 16, n_jobs=1): 
         """ Predict editing rates for given editor-target pairs. 
         Args: 
