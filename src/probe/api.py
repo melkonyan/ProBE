@@ -102,34 +102,22 @@ class ProBE:
             One row per (target, editor, dose), with the editor's score, the predicted rate
             and whether the dose is outside the fitted range.
 
-        The score is computed once per (target, editor) and the doses are swept over it, which
-        is exact: the dose enters only after the editor head, so nothing upstream depends on
-        it.
-
-        The returned rate carries **no screen ceiling** -- it is the rate at a ceiling of 1.0.
-        A ceiling describes what fraction of a library an assay can edit at all, which is a
-        property of the assay rather than of the dose; folding one in would make two models
-        incomparable and would need a ceiling for doses no assay measured.
-
-        The cross product is the caller's to size: a thousand targets against the whole catalog
-        at five doses is just under a million rows.
+        The score depends on the target and the editor but not on the dose, so it is computed
+        once per pair and the doses are crossed onto it. The cross product is the caller's to
+        size: a thousand targets against the whole catalog at five doses is just under a
+        million rows.
         """
         doses = [float(d) for d in doses]
         assert doses, "predict needs at least one dose"
         assert all(d > 0 for d in doses), f"doses must be positive pmol: {doses}"
 
         pairs = self.editor_score(targets, editors)
+        out = pairs.merge(pd.DataFrame({"dose_pmol": doses}), how="cross")
+        out["predicted_edit_rate"] = self._rate(
+            out["editor_score"].to_numpy(), out["dose_pmol"].to_numpy())
         lo, hi = min(FITTED_DOSES_PMOL), max(FITTED_DOSES_PMOL)
-        scores = pairs["editor_score"].to_numpy()
-
-        frames = []
-        for dose in doses:
-            frame = pairs.copy()
-            frame["dose_pmol"] = dose
-            frame["predicted_edit_rate"] = self._rate(scores, dose)
-            frame["extrapolated"] = not (lo <= dose <= hi)
-            frames.append(frame)
-        return pd.concat(frames, ignore_index=True)
+        out["extrapolated"] = (out.dose_pmol < lo) | (out.dose_pmol > hi)
+        return out
 
     # -- internals ----------------------------------------------------------------
 
@@ -172,9 +160,10 @@ class ProBE:
                     batch["spacer"], batch["edit_pos"]).squeeze(-1))
         return torch.cat(out).cpu().numpy()
 
-    def _rate(self, scores: np.ndarray, pmol: float) -> np.ndarray:
-        """`model.rate_at_dose` over a column of scores."""
+    def _rate(self, scores: np.ndarray, pmol: np.ndarray) -> np.ndarray:
+        """`model.rate_at_dose` over the whole frame, one row at a time in parallel."""
         s = torch.as_tensor(scores, dtype=torch.float).unsqueeze(-1)
+        pmol = torch.as_tensor(pmol, dtype=torch.float).unsqueeze(-1)
         with torch.no_grad():
             return self._model.rate_at_dose(s, pmol).squeeze(-1).numpy()
 
