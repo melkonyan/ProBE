@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Iterable, Optional, Sequence, Union
 
 import pandas as pd
-import torch
 
 from probe.models import BaseEditorModel
 
