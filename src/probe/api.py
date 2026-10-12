@@ -27,10 +27,6 @@ _BUNDLED_MODEL_DIR = Path(__file__).parent / "model"
 #: as the previous release required -- could build a combination that does not exist.
 TARGET_COLUMNS = ["PAM", "spacer", "edit_position"]
 
-#: The doses the model was fitted at, in pmol. Between them a prediction is interpolation
-#: along a fitted line; outside them it is extrapolation and is not validated.
-FITTED_DOSES_PMOL = (0.2, 1.0, 5.0)
-
 #: The default: the arm with the most signal and the ceiling nearest 1.
 DEFAULT_DOSES_PMOL = (5.0,)
 
@@ -95,7 +91,7 @@ class ProBE:
 
         Returns:
             One row per (target, editor, dose), with the editor's score and the predicted
-            rate. Doses outside `FITTED_DOSES_PMOL` are extrapolation and are not validated.
+            rate.
 
         The score depends on the target and the editor but not on the dose, so it is computed
         once per pair and the doses are crossed onto it. The cross product is the caller's to
