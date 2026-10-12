@@ -13,7 +13,6 @@ per combination.
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import Iterable, Optional, Sequence, Union
 
@@ -35,6 +34,8 @@ FITTED_DOSES_PMOL = (0.2, 1.0, 5.0)
 
 #: The default: the arm with the most signal and the ceiling nearest 1.
 DEFAULT_DOSES_PMOL = (5.0,)
+
+_BATCH = 4096
 
 
 class ProBE:
@@ -78,7 +79,7 @@ class ProBE:
         a target. It is not an editing rate -- `predict` turns it into one.
         """
         targets = self._checked(targets)
-        catalog = self._subset(editors)
+        catalog = self._editors_info(editors)
         pairs = targets.merge(catalog, how="cross")
         pairs["editor_score"] = self._scores(pairs)
         return pairs
@@ -118,16 +119,14 @@ class ProBE:
         assert all(d > 0 for d in doses), f"doses must be positive pmol: {doses}"
 
         pairs = self.editor_score(targets, editors)
-        scalar, slope, sharpness = self._dose_terms()
         lo, hi = min(FITTED_DOSES_PMOL), max(FITTED_DOSES_PMOL)
+        scores = pairs["editor_score"].to_numpy()
 
         frames = []
         for dose in doses:
-            term = scalar + slope * math.log10(dose)
             frame = pairs.copy()
             frame["dose_pmol"] = dose
-            frame["predicted_edit_rate"] = self._rate(
-                pairs["editor_score"].to_numpy(), term, sharpness)
+            frame["predicted_edit_rate"] = self._rate(scores, dose)
             frame["extrapolated"] = not (lo <= dose <= hi)
             frames.append(frame)
         return pd.concat(frames, ignore_index=True)
@@ -141,7 +140,7 @@ class ProBE:
         out.insert(0, "target_id", targets.index)
         return out
 
-    def _subset(self, editors: Optional[Sequence[str]]) -> pd.DataFrame:
+    def _editors_info(self, editors: Optional[Sequence[str]]) -> pd.DataFrame:
         catalog = self._editors
         if editors is None:
             return catalog.copy()
@@ -153,46 +152,31 @@ class ProBE:
         return catalog[catalog.editor.isin(wanted)].copy()
 
     def _scores(self, pairs: pd.DataFrame) -> np.ndarray:
-        """editor_head(pamcas9 + deaminase), batched.
+        """`model.editor_score` over the pairs, in batches.
 
         The dataset wants a screen column because the model's forward does; the score is read
-        before the screen is applied, so which one it is cannot matter. Any served label will
-        do and the value is discarded.
+        before any screen is applied, so which label it is cannot matter. Any served one will
+        do and the value never reaches the result.
         """
         frame = pairs.copy()
         frame["screen"] = next(iter(self._model.config.screen_map))
         dataset = BaseEditorDataset(frame, self._editors, self._model.config.variant_list)
         out = []
-        for start in range(0, len(dataset), 4096):
+        for start in range(0, len(dataset), _BATCH):
             batch = torch.utils.data.default_collate(
-                [dataset[i] for i in range(start, min(start + 4096, len(dataset)))])
+                [dataset[i] for i in range(start, min(start + _BATCH, len(dataset)))])
             batch.pop("labels", None)
             with torch.no_grad():
-                pam = self._model.pamcas9(batch["pam"], batch["cas9_variant"])
-                deam = self._model.deaminase(batch["spacer"], batch["edit_pos"],
-                                             batch["deaminase"])
-                out.append(self._model.editor_head(torch.cat([pam, deam], dim=1)).squeeze(-1))
+                out.append(self._model.editor_score(
+                    batch["pam"], batch["cas9_variant"], batch["deaminase"],
+                    batch["spacer"], batch["edit_pos"]).squeeze(-1))
         return torch.cat(out).cpu().numpy()
 
-    def _dose_terms(self):
-        """The dose family's scalar, the log-dose slope and the clamp sharpness.
-
-        Rebuilt rather than taken from the model's `screen_term`, whose dose is a buffer
-        holding only the measured arms -- a dose between or beyond them has no row to index.
-        """
-        config = self._model.config
-        row = config.screen_map[next(iter(config.screen_dose_pmol))]
-        family = int(self._model.screen_family[row])
-        return (float(self._model.screen_embedding.weight[family]),
-                float(self._model.dose_slope),
-                self._model.get_sharpness())
-
-    def _rate(self, scores: np.ndarray, term: float, sharpness) -> np.ndarray:
+    def _rate(self, scores: np.ndarray, pmol: float) -> np.ndarray:
+        """`model.rate_at_dose` over a column of scores."""
         s = torch.as_tensor(scores, dtype=torch.float).unsqueeze(-1)
-        t = torch.full_like(s, term)
         with torch.no_grad():
-            correction = self._model.screen_head(torch.cat([s, t], dim=1))
-            return self._model.soft_clamp(s + correction, sharpness).squeeze(-1).numpy()
+            return self._model.rate_at_dose(s, pmol).squeeze(-1).numpy()
 
 
 def load(path: Union[str, Path, None] = None) -> ProBE:
