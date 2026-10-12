@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from probe.models import BaseEditorDataset, BaseEditorModel
+from probe.models import BaseEditorModel
 
 _BUNDLED_MODEL_DIR = Path(__file__).parent / "model"
 
@@ -34,8 +34,6 @@ FITTED_DOSES_PMOL = (0.2, 1.0, 5.0)
 
 #: The default: the arm with the most signal and the ceiling nearest 1.
 DEFAULT_DOSES_PMOL = (5.0,)
-
-_BATCH = 4096
 
 
 class ProBE:
@@ -78,10 +76,8 @@ class ProBE:
         applied. It is what the dose response is built on, and on its own it ranks editors for
         a target. It is not an editing rate -- `predict` turns it into one.
         """
-        targets = self._checked(targets)
-        catalog = self._editors_info(editors)
-        pairs = targets.merge(catalog, how="cross")
-        pairs["editor_score"] = self._scores(pairs)
+        pairs = self._checked(targets).merge(self._editors_info(editors), how="cross")
+        pairs["editor_score"] = self._model.score_all(pairs, self._editors).to_numpy()
         return pairs
 
     def predict(
@@ -111,13 +107,12 @@ class ProBE:
         assert doses, "predict needs at least one dose"
         assert all(d > 0 for d in doses), f"doses must be positive pmol: {doses}"
 
-        pairs = self.editor_score(targets, editors)
-        out = pairs.merge(pd.DataFrame({"dose_pmol": doses}), how="cross")
-        out["predicted_edit_rate"] = self._rate(
-            out["editor_score"].to_numpy(), out["dose_pmol"].to_numpy())
+        scores = self.editor_score(targets, editors)
+        rates = scores.merge(pd.DataFrame({"dose_pmol": doses}), how="cross")
+        rates["predicted_edit_rate"] = self._rate(rates)
         lo, hi = min(FITTED_DOSES_PMOL), max(FITTED_DOSES_PMOL)
-        out["extrapolated"] = (out.dose_pmol < lo) | (out.dose_pmol > hi)
-        return out
+        rates["extrapolated"] = (rates.dose_pmol < lo) | (rates.dose_pmol > hi)
+        return rates
 
     # -- internals ----------------------------------------------------------------
 
@@ -139,33 +134,14 @@ class ProBE:
             f"`model.editors` lists the {len(catalog)} it can answer for.")
         return catalog[catalog.editor.isin(wanted)].copy()
 
-    def _scores(self, pairs: pd.DataFrame) -> np.ndarray:
-        """`model.editor_score` over the pairs, in batches.
-
-        The dataset wants a screen column because the model's forward does; the score is read
-        before any screen is applied, so which label it is cannot matter. Any served one will
-        do and the value never reaches the result.
-        """
-        frame = pairs.copy()
-        frame["screen"] = next(iter(self._model.config.screen_map))
-        dataset = BaseEditorDataset(frame, self._editors, self._model.config.variant_list)
-        out = []
-        for start in range(0, len(dataset), _BATCH):
-            batch = torch.utils.data.default_collate(
-                [dataset[i] for i in range(start, min(start + _BATCH, len(dataset)))])
-            batch.pop("labels", None)
-            with torch.no_grad():
-                out.append(self._model.editor_score(
-                    batch["pam"], batch["cas9_variant"], batch["deaminase"],
-                    batch["spacer"], batch["edit_pos"]).squeeze(-1))
-        return torch.cat(out).cpu().numpy()
-
-    def _rate(self, scores: np.ndarray, pmol: np.ndarray) -> np.ndarray:
-        """`model.rate_at_dose` over the whole frame, one row at a time in parallel."""
-        s = torch.as_tensor(scores, dtype=torch.float).unsqueeze(-1)
-        pmol = torch.as_tensor(pmol, dtype=torch.float).unsqueeze(-1)
+    def _rate(self, rates: pd.DataFrame) -> np.ndarray:
+        """`model.rate_at_dose` over a frame carrying `editor_score` and `dose_pmol`."""
+        score = torch.as_tensor(rates["editor_score"].to_numpy(),
+                                dtype=torch.float).unsqueeze(-1)
+        pmol = torch.as_tensor(rates["dose_pmol"].to_numpy(),
+                               dtype=torch.float).unsqueeze(-1)
         with torch.no_grad():
-            return self._model.rate_at_dose(s, pmol).squeeze(-1).numpy()
+            return self._model.rate_at_dose(score, pmol).squeeze(-1).numpy()
 
 
 def load(path: Union[str, Path, None] = None) -> ProBE:

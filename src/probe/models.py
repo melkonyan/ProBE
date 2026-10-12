@@ -98,7 +98,10 @@ class BaseEditorDataset(Dataset):
 
     def __init__(self, data, editors, variant_list, spacer_len=20, pam_len=4, device='cpu'):
         self.data = data
-        assert {'editor', 'PAM', 'spacer', 'edit_position', 'deaminase', 'screen'}.issubset(data.columns), f'data columns: {data.columns}'
+        # `screen` is required only by callers that go through forward. The editor score is
+        # read before any screen is applied, so `score_all` builds a dataset without one
+        # rather than making its callers invent a label whose value is then discarded.
+        assert {'editor', 'PAM', 'spacer', 'edit_position', 'deaminase'}.issubset(data.columns), f'data columns: {data.columns}'
         assert {'editor', 'cas9_variant'}.issubset(editors.columns), f'editors columns: {editors.columns}'
         self.device = device
         variant_to_idx = {variant: idx for idx, variant in enumerate(variant_list)}
@@ -118,7 +121,13 @@ class BaseEditorDataset(Dataset):
         self._spacer = np.stack(data['spacer'].map(lambda s: string_to_indices(s, spacer_len)).to_numpy()).astype(np.int64)
         self._edit_pos = data['edit_position'].to_numpy(dtype=np.int64) - 1
         self._deaminase = data['deaminase'].map(DEAMINASE_MAP).to_numpy(dtype=np.int64)
-        self._screen = data['screen'].map(SCREEN_MAP).to_numpy(dtype=np.int64)
+        if 'screen' in data.columns:
+            screen = data['screen'].map(SCREEN_MAP)
+            unknown = sorted(set(data['screen'][screen.isna()]))
+            assert not unknown, f'not screens this checkpoint serves: {unknown[:8]}'
+            self._screen = screen.to_numpy(dtype=np.int64)
+        else:
+            self._screen = None
 
         # A NaN edit_rate means "no label", which is what the prediction frames carry. Emitting
         # it as a label made the loss NaN -- silently so for a loss that does not validate its
@@ -141,8 +150,9 @@ class BaseEditorDataset(Dataset):
             "spacer": torch.as_tensor(self._spacer[idx], device=self.device),
             "edit_pos": torch.as_tensor(self._edit_pos[idx], device=self.device),
             "deaminase": torch.as_tensor(self._deaminase[idx], device=self.device),
-            "screen": torch.as_tensor(self._screen[idx], device=self.device),
         }
+        if self._screen is not None:
+            item['screen'] = torch.as_tensor(self._screen[idx], device=self.device)
         if self._has_label[idx]:
             item['labels'] = torch.as_tensor(self._labels[idx], dtype=torch.float, device=self.device)
         return item
@@ -558,6 +568,29 @@ class BaseEditorModel(PreTrainedModel):
         return {"loss": loss, "predictions": editing_rate}
     
     
+    def score_all(self, d, editors, batch_size=2 ** 16):
+        """The screen-independent editor score for given editor-target pairs.
+
+        `predict_all` for the score instead of the rate: same batching, same inputs, minus the
+        screen -- the score is read before any screen is applied, so a dose or an assay cannot
+        change it. Pair it with `rate_at_dose` to get a rate at a dose no screen measured.
+
+        Args:
+            d: pd.DataFrame with columns: editor, PAM, spacer, edit_position, deaminase
+            editors: pd.DataFrame with columns: editor, cas9_variant
+            batch_size: int, batch size for scoring
+
+        Returns:
+            pd.Series indexed like `d`.
+        """
+        ds = BaseEditorDataset(d, editors, self.variant_list)
+        scores = []
+        for batch in DataLoader(ds, batch_size=batch_size):
+            batch.pop('labels', None)
+            with torch.no_grad():
+                scores.append(self.editor_score(**batch).squeeze(-1).cpu().numpy())
+        return pd.Series(np.concatenate(scores, axis=0), index=d.index)
+
     def predict_all(self, d, editors, batch_size=2 ** 16, n_jobs=1): 
         """ Predict editing rates for given editor-target pairs. 
         Args: 
