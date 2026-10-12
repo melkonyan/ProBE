@@ -117,8 +117,18 @@ class ProBE:
     # -- internals ----------------------------------------------------------------
 
     def _checked(self, targets: pd.DataFrame) -> pd.DataFrame:
+        """The target columns, with the caller's index kept as `target_id`.
+
+        The result is long -- one row per target, editor and dose -- and a cross merge drops
+        the index, so without this there is no way to say which row came from which target.
+        It is also what makes dropping the caller's other columns safe: they would collide
+        with the ones added here, and `target_id` joins them back.
+        """
         missing = set(TARGET_COLUMNS) - set(targets.columns)
         assert not missing, f"targets is missing columns: {sorted(missing)}"
+        assert targets.index.is_unique, (
+            "targets must have a unique index: it is carried through as `target_id`, which is "
+            "how a result row is traced back to the target it came from.")
         out = targets[TARGET_COLUMNS].copy()
         out.insert(0, "target_id", targets.index)
         return out
