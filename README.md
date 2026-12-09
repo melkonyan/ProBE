@@ -80,9 +80,41 @@ of them would have come back as SpCas9.
 
 ## Install
 
+The package is published as a wheel to the project's Artifact Registry Python repository,
+`probe-python` in `us-central1` (Google Cloud project `crispr-probe`), beside `probe-off`:
+
 ```bash
-pip install git+https://github.com/melkonyan/ProBE.git@v1.0.0
+pip install keyring keyrings.google-artifactregistry-auth    # signs pip in with your gcloud login
+pip install probe==1.0.0 \
+  --extra-index-url https://us-central1-python.pkg.dev/crispr-probe/probe-python/simple/
 ```
+
+Installing needs Artifact Registry Reader on the repository. With Poetry, add the repository
+as an explicit source and name it on the dependency, as probe-web does:
+`probe = {version = "1.0.0", source = "probe-python"}`.
 
 The weights ship inside the package; `probe.load()` needs no network and no configuration.
 `probe.load(path)` loads another artifact directory instead.
+
+## Publishing a release
+
+A release is one version in the registry, built from the commit its tag names. **A version,
+once uploaded, is never replaced**: a change to the code or the weights is a new version,
+even a patch. That is the point of the registry over a git tag, which can be moved and was
+(`v1.0.0` was moved in place in October 2026, so a rebuild from the same pin got different
+weights). Installs that lock the wheel's hash, as probe-web's does, fail rather than get a
+different file.
+
+```bash
+git checkout v1.0.0
+poetry build                     # dist/probe-<version>-py3-none-any.whl and the sdist
+pytest                           # the golden tests, against the code and weights just built
+poetry config repositories.probe-python https://us-central1-python.pkg.dev/crispr-probe/probe-python/
+poetry config http-basic.probe-python oauth2accesstoken "$(gcloud auth print-access-token)"
+poetry publish -r probe-python
+```
+
+The token is your own `gcloud` login's and lasts an hour; nothing is stored. Uploading needs
+Artifact Registry Writer on the repository. The build is reproducible: poetry-core stamps
+every file with a fixed date, so building the same commit twice gives the same bytes and the
+same sha256 that consumers' lock files record.
