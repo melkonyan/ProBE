@@ -60,24 +60,6 @@ AssertionError: 1 editor(s) are not in this model's catalog: ['SpCas9-dABEmax'].
 Three editors the table names are absent, because no screen measured them: `SpCas9-NATR.2`,
 `SpCas9-NGNN.2`, `SpCas9-NGNN.5`.
 
-## Changes from 0.1.0
-
-The model, the editor names and the API all changed. Nothing written against 0.1.0 runs here.
-
-| | 0.1.0 | 1.0.0 |
-|---|---|---|
-| targets | `[editor, PAM, spacer, edit_position, deaminase, screen]` | `[PAM, spacer, edit_position]` |
-| editors | passed per row, inside `targets` | an argument, defaulting to the whole catalog |
-| dose | not expressible | an argument |
-| screen | required, and an internal label | gone |
-| output | `targets` plus a column | long: target x editor x dose |
-| editor names | internal | published |
-| unknown editor | silently predicted as SpCas9 | raises |
-
-The last one is [#2](https://github.com/melkonyan/ProBE/issues/2), and it matters more than it
-did: the names changed, so every 0.1.0 editor name is now unknown. Under the old behaviour all
-of them would have come back as SpCas9.
-
 ## Install
 
 ```bash
