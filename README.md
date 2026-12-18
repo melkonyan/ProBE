@@ -1,7 +1,7 @@
 # ProBE
 
 Predicted base-editing efficiency for a target site, across the editors in
-[Supplementary Table 1](https://github.com/melkonyan/probe-dev) and across mRNA dose.
+Supplementary Table 1 of the paper and across mRNA dose.
 
 ```python
 import pandas as pd, probe
